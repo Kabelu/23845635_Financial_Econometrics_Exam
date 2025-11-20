@@ -1,0 +1,11 @@
+"0","AM_Beta <- Active_Managers_roll %>%
+    left_join(Benchmark_roll, by = c(""date"", ""Y"")) %>%
+    group_by(Y, Name) %>%
+    summarise(AM_Beta = coef(lm(active_roll ~ bench_roll))[2])
+"
+"1","[38;5;254m`summarise()` has grouped output by 'Y'. You can override using the `.groups` argument.[39m
+"
+"0","ABC_Beta <- ABC_Fund_roll %>%"
+"0","    left_join(Benchmark_roll, by = c(""date"", ""Y"")) %>%"
+"0","    group_by(Y) %>%"
+"0","    summarise(ABC_Beta = coef(lm(ABC_roll ~ bench_roll))[2])"

@@ -1,0 +1,22 @@
+"0",""
+"0","# Plotting Differentiation"
+"0","Diff_Plot <- df_merged %>% "
+"0","    "
+"0","    ggplot(aes(x = date, y = Roll_Corr_value, colour = Roll_Corr)) +"
+"0","    "
+"0","    geom_line(size = 1) +"
+"0","    "
+"0","    labs(title = ""ABC Fund Differentiation"","
+"0","         subtitle = ""Rolling 36-Month Correlation to Benchmark"","
+"0","         y = ""Correlation"", x = """") +"
+"0","    theme_fmx() +"
+"0","    # Add a reference line (High correlation > 0.9 implies closet indexing)"
+"0","    geom_hline(yintercept = 0.9, linetype = ""dashed"", color = ""red"") +"
+"0","    annotate(""text"", x = min(df_merged$date), y = 0.92, label = ""Closet Indexing Threshold"", hjust=0)"
+"2","Warning:"
+"2"," [38;5;254mUsing `size` aesthetic for lines was deprecated in ggplot2 3.4.0.
+[36mℹ[38;5;254m Please use `linewidth` instead.
+[90mThis warning is displayed once every 8 hours.[38;5;254m
+[90mCall `lifecycle::last_lifecycle_warnings()` to see where this warning was generated.[38;5;254m[39m
+"
+"0","Diff_Plot"

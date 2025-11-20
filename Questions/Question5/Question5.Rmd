@@ -1,0 +1,368 @@
+---
+title: "Question 5 - Portfolio COnstruction"
+author: "Kabelu Kamaki"
+date: "Sys.Date()"
+# date: "`r Sys.Date()`"
+bibliography: Tex/ref.bib       # Do not edit: Keep this naming convention and location.
+output:
+  pagedown::html_paged:
+    # template: wp_paged.html
+    # css: ['wp.css', 'wp-fonts.css', 'wp-page.css']
+    css: ["Template/default-fonts-Texevier.css", "Template/default-page-Texevier.css", "Template/default-Texevier.css"]
+    csl: Template/harvard-stellenbosch-university.csl # referencing format used.
+    template: ["Template/paged-Texevier.html"]
+
+    toc: true
+    # change to true for a self-contained document, but it'll be a litte slower for Pandoc to render
+    self_contained: TRUE
+abstract: |
+    This is an abstract. Much can be written here. Uncomment this line to go without an abstract.
+    Abstracts have no spaces, but can have bullets.
+
+    Bullets can be created as follows
+
+    + You can add bullets, but do not add colons please.
+
+    + Line breaks are also not permitted.
+
+---
+
+
+<!-- First: Set your default preferences for chunk options: -->
+
+<!-- If you want a chunk's code to be printed, set echo = TRUE. message = FALSE stops R printing ugly package loading details in your final paper too. I also suggest setting warning = FALSE and checking for warnings in R, else you might find ugly warnings in your paper. -->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 5, fig.pos="H", fig.pos = 'H')
+rm(list = ls())
+if(!require("tidyverse")) install.packages("tidyverse")
+library(tidyverse)
+
+# Load packages
+pacman::p_load(pacman)
+p_load("tidyverse", "tbl2xts", "ggplot2",
+       "PerformanceAnalytics", "rportfolios", "RiskPortfolios",
+       "fitHeavyTail", "quadprog", "glue")
+
+list.files('code/', full.names = T, recursive = T) %>% as.list() %>% walk(~source(.))
+
+# Load data
+
+MAA <- read_rds("data/MAA.rds")
+MAA <- MAA %>% filter(Ticker %in% c("LUACTRUU Index", "LUAGTRUU Index",
+                                    "BCOMTR Index", "LP05TREH Index"))
+
+msci <- read_rds("data/msci.rds") %>% 
+    filter(Name %in% c("MSCI ACWI", "MSCI USA", "MSCI RE", "MSCI Jap", "MSCI China"))
+
+```
+
+
+<!-- ############################## -->
+<!-- # Start Writing here: -->
+<!-- ############################## -->
+
+
+# Data manipulation
+
+```{r}
+# Combine data and relevant period
+
+Main_df <- bind_rows(msci %>% rename(Ticker = Name),
+                     MAA %>% select(-Name)) %>% 
+    arrange(date) %>% 
+    tbl_xts(., cols_to_xts = Price, spread_by = Ticker) %>% #.['2010/'] %>% 
+    xts_tbl() %>% pivot_longer(cols = -date, 
+                               names_to = "Ticker", values_to = "Price")
+
+
+
+# Getting monthly returns and separate the tickers by instruments
+
+Main_df_ret <- Main_df %>% mutate(YM = format(date, "%Y%b")) %>% 
+    
+    group_by(Ticker, YM) %>% filter(date == last(date)) %>% arrange(date) %>% 
+    
+    group_by(Ticker) %>% mutate(Ret = Price/lag(Price) - 1) %>% 
+    
+    filter(date > first(date)) %>% select(date, Ticker, Ret) %>% 
+    
+    mutate(Instrument = case_when(
+        Ticker %in% c("MSCI.Jap", "MSCI.USA", 
+                     "MSCI.China", "MSCI.ACWI") ~ "Eqty", 
+        Ticker %in% c("BCOMTR.Index") ~ "Com",
+        Ticker %in% c("LUAGTRUU.Index","LP05TREH.Index",
+                      "LUACTRUU.Index") ~ "Bond",
+        Ticker %in% c("MSCI.RE") ~ "None",
+        TRUE ~ NA_character_),
+        
+        Ticker = paste0(Ticker, "_", Instrument)) %>% arrange(date,Instrument)
+```
+
+
+```{r}
+# Imputing missing values in the data 
+
+Main_df_ret_xts <- Main_df_ret %>%
+    tbl_xts(., cols_to_xts = Ret, spread_by = Ticker)
+    
+Main_df_ret_impute <- impute_missing_return(Main_df_ret_xts %>% xts_tbl(),
+                      impute_returns_method = "Drawn_Distribution_Collective")
+
+
+# relevant data to construct portfolio as at 2010
+
+Portf_df_ret <- Main_df_ret_impute %>% tbl_xts() %>% 
+    xts_tbl() 
+
+```
+
+# Relevant variables to calculate optimal weights
+
+```{r}
+# Simple Covariance Matrix
+
+Sigma <- cov(Portf_df_ret %>% filter(date >= lubridate::ymd(20100101)) %>%
+                 select(-date), use = "pairwise.complete.obs")
+
+## just in case - avoiding a non-positive definite matrix
+
+Sigma <- as.matrix(Matrix::nearPD(Sigma)$mat)
+
+
+# Expected returns vector
+
+mu <- Portf_df_ret %>% summarise(across(-date, ~prod(1+.)^(1/n()) - 1)) %>% 
+    
+    purrr::as_vector()
+
+mu <- mu[colnames(Sigma)]
+
+
+# Create Constraints (Amat and bvec)
+
+
+# Get the asset names from your Sigma matrix
+
+Assets <- colnames(Sigma)
+N <- length(Assets)
+
+# 2. Define Constraint Limits
+# Constraints: Sum=1, Long-Only, Single<=35%, Bonds<=25%, Eqty<=60%, Com<=15%
+Limit_Single <- 0.35
+Limit_Bond   <- 0.25
+Limit_Eqty   <- 0.60
+Limit_Com    <- 0.15
+
+# 3. Create Constraint Vectors
+# For quadprog: A^T * w >= b0
+# So for "Less than" constraints (w <= 0.25), we multiply by -1 (-w >= -0.25)
+
+# a) Full Investment (Sum w_i = 1)
+# All 1s
+C_Sum <- rep(1, N)
+
+# b) Long Only (w_i >= 0)
+# Identity Matrix
+C_Long <- diag(N)
+
+# c) Single Asset Limit (w_i <= 35% --> -w_i >= -35%)
+# Negative Identity Matrix
+C_Single <- -diag(N)
+
+# d) Group Constraints
+# We use grepl to find indices based on the suffixes you created
+# -Sum(Bond_Weights) >= -0.25
+Group_Bond <- ifelse(grepl("_Bond", Assets), -1, 0)
+
+# -Sum(Com_Weights) >= -0.15
+Group_Com  <- ifelse(grepl("_Com", Assets), -1, 0)
+
+# -Sum(Eqty_Weights) >= -0.60
+Group_Eqty <- ifelse(grepl("_Eqty", Assets), -1, 0)
+
+# 4. Combine into Amat
+Amat <- cbind(C_Sum, C_Long, C_Single, Group_Bond, Group_Com, Group_Eqty)
+
+# 5. Create bvec (RHS values)
+# The order must match the columns of Amat
+bvec <- c(1,                # Sum = 1 (Equality)
+          rep(0, N),        # w >= 0
+          rep(-Limit_Single, N), # -w >= -0.35
+          -Limit_Bond,      # -Sum(Bond) >= -0.25
+          -Limit_Com,       # -Sum(Com) >= -0.15
+          -Limit_Eqty)      # -Sum(Eqty) >= -0.60
+
+```
+
+
+# Run Optimization
+
+
+```{r}
+
+# Solve
+# meq = 1 means the first constraint (C_Sum) is an Equality
+optimal_weights <- quadprog::solve.QP(Dmat = Sigma, 
+                          dvec = mu, 
+                          Amat = Amat, 
+                          bvec = bvec, 
+                          meq = 1)$solution
+
+# Extract Weights
+
+names(optimal_weights) <- Assets
+
+# View rounded weights
+print(round(optimal_weights, 4))
+
+# Check if constraints were met
+cat("Total Weight:", sum(optimal_weights), "\n")
+cat("Bond Exposure:", sum(optimal_weights[grepl("_Bond", Assets)]), "\n")
+cat("Eqty Exposure:", sum(optimal_weights[grepl("_Eqty", Assets)]), "\n")
+cat("Com Exposure:", sum(optimal_weights[grepl("_Com", Assets)]), "\n")
+
+```
+
+
+# Rebalancing
+
+```{r}
+Portf_xts <- Portf_df_ret %>% tbl_xts() %>% 
+    .['2010/']
+
+```
+
+## Step 1: Setup for Rolling Optimization
+
+```{r}
+
+# 1. Get the full return matrix
+# need history to calculate the first covariance matrix
+
+Full_Ret_Wide <- Main_df_ret_impute %>% 
+    tbl_xts()
+
+# 2. Define Rebalancing Dates (Quarters)
+Rebal_Dates <- endpoints(Full_Ret_Wide, on = "quarters")
+
+# 3. Ensure enough data for the first calculation
+# 10 years (120 months) of data before the first rebalance
+
+min_obs <- 120
+Rebal_Dates <- Rebal_Dates[Rebal_Dates > min_obs]
+
+# 4. Initialize a list to store weights
+
+weights_list <- list()
+
+```
+
+## Step 2: The Quarterly Loop
+
+```{r}
+for(i in Rebal_Dates) {
+    
+    # A. Define the Window
+    # End date is the current rebalancing date
+    date_idx <- index(Full_Ret_Wide)[i]
+    
+    # Start date is 10 years (120 months) prior
+    # We find the index in the data that corresponds to 10 years ago
+    start_idx_loc <- max(1, i - 120) 
+    # (Using 'i - 120' is an approximation for months if data is monthly)
+    
+    # Subset the data for this specific window
+    # Note: We use the row indices to subset the xts object
+    Subset_Data <- Full_Ret_Wide[(i - 120):i, ]
+    
+    # B. Apply the "5-Year History" Rule
+    # Count non-NA (or non-zero if imputed) observations for each asset
+    # Since we imputed, we check if the original data had history, 
+    # OR we just assume the imputed data is valid. 
+    # Strict interpretation: Check if the asset existed 5 years ago.
+    
+    # Let's check simple data length in this window:
+    valid_assets <- colSums(Subset_Data != 0) >= 60 
+    
+    # If we have valid assets, proceed
+    if(sum(valid_assets) > 0) {
+        
+        # Subset returns to valid assets only
+        R_run <- Subset_Data[, valid_assets]
+        
+        # C. Calculate Inputs for this Window
+        Sigma <- cov(R_run)
+        Sigma <- as.matrix(Matrix::nearPD(Sigma)$mat)
+        mu <- colMeans(R_run) # Simple mean for stability
+        
+        # D. Build Dynamic Constraints (Amat/bvec) for THIS set of assets
+        Assets_Run <- colnames(R_run)
+        N_Run <- length(Assets_Run)
+        
+        # --- Constraint Construction (Same logic as before) ---
+        C_Sum <- rep(1, N_Run)
+        C_Long <- diag(N_Run)
+        C_Single <- -diag(N_Run)
+        
+        # Dynamic Groups
+        Group_Bond <- ifelse(grepl("_Bond", Assets_Run), -1, 0)
+        Group_Eqty <- ifelse(grepl("_Eqty", Assets_Run), -1, 0)
+        Group_Com  <- ifelse(grepl("_Com", Assets_Run), -1, 0)
+        
+        Amat <- cbind(C_Sum, C_Long, C_Single, Group_Bond, Group_Eqty, Group_Com)
+        
+        bvec <- c(1,                
+                  rep(0, N_Run),        
+                  rep(-0.35, N_Run), 
+                  -0.25,      
+                  -0.60,      
+                  -0.15)       
+        
+        # E. Optimize
+        opt <- try(quadprog::solve.QP(Dmat = Sigma, dvec = rep(0, N_Run), 
+                                      Amat = Amat, bvec = bvec, meq = 1), silent = TRUE)
+        
+        # F. Store Results
+        if(!inherits(opt, "try-error")) {
+            # Create a full weight vector (including zero for excluded assets)
+            w_full <- rep(0, ncol(Full_Ret_Wide))
+            names(w_full) <- colnames(Full_Ret_Wide)
+            
+            # Assign optimized weights to the valid assets
+            w_full[Assets_Run] <- opt$solution
+            
+            # Save with the date stamp
+            weights_list[[as.character(date_idx)]] <- w_full
+        }
+    }
+}
+
+```
+
+
+# Step 3: Process Results
+
+```{r}
+
+# Combine list into a data frame
+Weights_Final <- do.call(rbind, weights_list) %>%
+    as.data.frame() %>%
+    rownames_to_column("date") %>%
+    mutate(date = as.Date(date)) %>%
+    pivot_longer(-date, names_to = "Ticker", values_to = "Weight")
+```
+
+
+# Step 4: Visualize Allocations
+
+```{r}
+ggplot(Weights_Final, aes(x = date, y = Weight, fill = Ticker)) +
+    geom_area(color = "black", size = 0.2, alpha = 0.8) +
+    theme_classic() +
+    labs(title = "Quarterly Rebalanced Portfolio Allocation", 
+         y = "Weight", x = "") +
+    scale_y_continuous(labels = scales::percent) +
+    scale_fill_brewer(palette = "Paired")
+```
+

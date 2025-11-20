@@ -1,0 +1,195 @@
+rm(list = ls())
+graphics.off()
+cat('\f')
+
+
+# Load necessary libraries
+library(tidyverse)
+library(lubridate)
+library(PerformanceAnalytics)
+library(tbl2xts)
+library(fmxdat) 
+library(rmgarch)
+
+
+# -------------------------------------------------------------------------
+# 1. Data Loading & Preparation
+# -------------------------------------------------------------------------
+
+# Load Data
+cncy <- read_rds("data/currencies.rds")
+Carry <- read_rds("data/cncy_Carry.rds")
+Value <- read_rds("data/cncy_value.rds")
+IV <- read_rds("data/cncyIV.rds")
+bbdxy <- read_rds("data/bbdxy.rds")
+
+# Prepare Currency Returns
+# We assume 'cncy' has columns: date, Name (Ticker), Price
+cncy_ret <- cncy %>%
+    arrange(date) %>%
+    group_by(Name) %>%
+    mutate(Return = Price / lag(Price) - 1) %>%
+    ungroup() %>%
+    filter(!is.na(Return)) %>% 
+    filter(date >= ymd("2015-01-01")) # Focus on "past few years"
+
+# Prepare Dollar Index (bbdxy)
+bbdxy_ret <- bbdxy %>%
+    arrange(date) %>%
+    mutate(Dollar_Ret = Price / lag(Price) - 1) %>%
+    select(date, Dollar_Ret) %>%
+    filter(!is.na(Dollar_Ret))
+
+# -------------------------------------------------------------------------
+# STATEMENT 1: ZAR Volatility Analysis
+# "The ZAR has... been one of the most volatile currencies"
+# -------------------------------------------------------------------------
+
+# 1.1 Calculation: Annualized Standard Deviation by Currency
+vol_ranking <- cncy_ret %>%
+    group_by(Name) %>%
+    summarise(Annualized_Vol = sd(Return) * sqrt(252)) %>%
+    arrange(desc(Annualized_Vol)) %>% 
+    mutate(Name = str_remove(Name, "_Cncy"))
+
+# 1.2 Visualization: Volatility Bar Chart
+g_vol <- ggplot(vol_ranking, aes(x = reorder(Name, Annualized_Vol), y = Annualized_Vol)) +
+    geom_bar(stat = "identity", fill = ifelse(vol_ranking$Name == "SouthAfrica",
+                                              "darkred", "steelblue")) +
+    coord_flip() +
+    labs(title = "Currency Volatility Ranking (Annualized SD)",
+         subtitle = "",
+         y = "Annualized Volatility", x = "") +
+    theme_fmx() +
+    scale_y_continuous(labels = scales::percent)
+
+g_vol
+
+
+G10_mean <- IV %>% filter(Name %in% c("EU_IV", "Japan_IV", "UK_IV", "Australia_IV")) %>%
+    group_by(date) %>% 
+    summarise(G10_Avg_IV = mean(Price, na.rm = TRUE)) %>%
+    pivot_longer(-date, names_to = "Name", values_to = "Price")
+
+
+
+
+iv_compare <- IV %>%
+    group_by(date) %>%
+    filter(Name == "SouthAfrica_IV") %>%
+    
+    bind_rows(., G10_mean) %>% arrange(date) %>% 
+    group_by(date, Name) %>% 
+    
+
+g_iv <- ggplot(iv_compare, aes(x = date, y = Price, color = Name)) +
+    geom_line() +
+    labs(title = "Implied Volatility: ZAR vs G10 Average",
+         subtitle = "Market pricing of future risk",
+         y = "Implied Volatility") +
+    theme_fmx()
+
+g_iv
+
+
+
+
+
+
+
+
+
+
+# -------------------------------------------------------------------------
+# STATEMENT 2: Drivers (Carry, Value, Dollar)
+# "ZAR performs well during favorable Carry/Valuation... and strong Dollar"
+# -------------------------------------------------------------------------
+
+# 2.1 Data Merging for Stratification
+# We focus on ZAR returns
+zar_analysis <- cncy_ret %>%
+    filter(Name == "SouthAfrica_Cncy") %>%
+    select(date, ZAR_Ret = Return) %>%
+    left_join(Carry %>% select(date, Carry_Score = Price), by = "date") %>%
+    left_join(Value %>% select(date, Value_Score = Price), by = "date") %>%
+    left_join(bbdxy_ret, by = "date") %>%
+    na.omit()
+
+# 2.2 Stratification Analysis (Regime Based)
+# We split the factors into "High" and "Low" regimes (e.g., Top/Bottom Quartile)
+# Note: For bbdxy (Dollar), "High" means Strong Dollar.
+
+stratified_perf <- zar_analysis %>%
+    mutate(
+        Carry_Regime = ifelse(Carry_Score > quantile(Carry_Score, 0.75), "High Carry", "Low Carry"),
+        Value_Regime = ifelse(Value_Score > quantile(Value_Score, 0.75), "Cheap (High Value)", "Expensive (Low Value)"),
+        Dollar_Regime = ifelse(Dollar_Ret > 0, "Strong Dollar", "Weak Dollar")
+    ) %>%
+    pivot_longer(cols = c(Carry_Regime, Value_Regime, Dollar_Regime), names_to = "Factor", values_to = "Regime") %>%
+    group_by(Factor, Regime) %>%
+    summarise(Avg_ZAR_Return = mean(ZAR_Ret) * 252, .groups = "drop") # Annualized average return
+
+# 2.3 Visualization: Stratification Results
+g_strat <- stratified_perf %>% 
+    
+    ggplot(aes(x = Regime, y = Avg_ZAR_Return, fill = Avg_ZAR_Return > 0)) +
+    
+    geom_bar(stat = "identity") +
+    
+    facet_wrap(~Factor, scales = "free_x") +
+    
+    labs(title = "ZAR Performance Drivers (Stratified Analysis)",
+         subtitle = "Average Annualized Return in different market regimes",
+         y = "Avg ZAR Return") +
+    
+    scale_y_continuous(labels = scales::percent) +
+    
+    scale_fill_manual(values = c("red", "darkgreen")) + theme_fmx()
+
+g_strat
+
+# 2.4 Correlation Check (Testing the "Strong Dollar" Claim)
+# The statement claims ZAR benefits from Strong Dollar. 
+# Let's test the correlation. If corr is positive, ZAR strengthens (assuming standard quoting).
+# If Quote is ZAR per USD (e.g. 18.00), Positive Corr = ZAR Weakness (Depreciation).
+# Note: Usually currency returns are log(P_t / P_{t-1}). 
+# For USDZAR, Positive Return = Weaker ZAR.
+
+cor_usd <- cor.test(zar_analysis$ZAR_Ret, zar_analysis$Dollar_Ret)
+
+cat("Correlation between ZAR Weakness and Dollar Strength:", round(cor_usd$estimate, 3), "\n")
+cat("P-value:", round(cor_usd$p.value, 5), "\n")
+
+# Rolling Correlation Visualization
+zar_xts <- zar_analysis %>% select(date, ZAR_Ret) %>% tbl_xts()
+usd_xts <- zar_analysis %>% select(date, Dollar_Ret) %>% tbl_xts()
+
+chart.RollingCorrelation(Ra = zar_xts, Rb = usd_xts, width = 126, 
+                         main = "6-Month Rolling Correlation: ZAR vs Dollar Index",
+                         colorset = "red")
+
+
+
+
+
+
+
+
+
+# 1. Define Univariate GARCH Specs (e.g., GJR-GARCH for asymmetry)
+uspec <- ugarchspec(variance.model = list(model = "gjrGARCH", garchOrder = c(1, 1)),
+                    mean.model = list(armaOrder = c(0, 0), include.mean = TRUE),
+                    distribution.model = "norm")
+
+# 2. Define DCC Spec
+spec <- dccspec(uspec = multispec(replicate(ncol(R_run), uspec)),
+                dccOrder = c(1, 1),
+                distribution = "mvnorm")
+
+# 3. Fit the Model
+fit <- dccfit(spec, data = R_run)
+
+# 4. Extract the Conditional Covariance Matrix (for the last period t)
+# rcov(fit) returns a list of matrices. We want the last one for the forecast/rebalance.
+Sigma_List <- rcov(fit) 
+Sigma <- Sigma_List[[dim(Sigma_List)[3]]] # Extract last matrix

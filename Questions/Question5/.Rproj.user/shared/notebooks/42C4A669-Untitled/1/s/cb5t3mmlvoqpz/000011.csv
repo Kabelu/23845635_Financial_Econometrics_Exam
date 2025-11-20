@@ -1,0 +1,12 @@
+"0","# Load and filter MAA data
+MAA <- read_rds(""data/MAA.rds"") %>%
+  filter(Ticker %in% c(""LUACTRUU Index"", ""LUAGTRUU Index"",
+                       ""BCOMTR Index"", ""LP05TREH Index""))
+"
+"2","Warning in readRDS(con, refhook = refhook) :"
+"2","
+ "
+"2"," cannot open file 'data/MAA.rds': No such file or directory
+"
+"2","Error in readRDS(con, refhook = refhook) : cannot open the connection
+"

@@ -1,0 +1,5 @@
+"0","# Clean data"
+"0","df_clean <- holdrets %>%"
+"0","    filter(!is.na(Return)) %>%"
+"0","    "
+"0","    mutate(Year = format(date, ""%Y"")) %>% filter(!is.na(Group))"

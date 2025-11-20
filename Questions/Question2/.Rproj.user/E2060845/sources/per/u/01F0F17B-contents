@@ -1,0 +1,65 @@
+
+# -------------------------------------------------------------------------
+# Alternative: Underwater Plot (Drawdown Series)
+# -------------------------------------------------------------------------
+# This visualizes the "Pain" over time: Depth and Duration of losses.
+
+# 1. Create Equal-Weighted Indexes for each Size Category
+# We aggregate individual stock returns into a single "Index" per group
+size_indices <- df_clean %>%
+    group_by(date, Group) %>%
+    summarise(Index_Ret = mean(Return, na.rm = TRUE), .groups = "drop") %>%
+    group_by(Group) %>%
+    mutate(
+        # Calculate Cumulative Wealth Index
+        Wealth_Index = cumprod(1 + Index_Ret),
+        # Calculate Running Maximum of that Index
+        Running_Max = cummax(Wealth_Index),
+        # Calculate Drawdown: (Current / Peak) - 1
+        Drawdown = (Wealth_Index / Running_Max) - 1
+    ) %>%
+    ungroup()
+?cummax
+# 2. Plotting the Underwater Chart
+g_underwater <- ggplot(size_indices, aes(x = date, y = Drawdown, 
+                                         color = Group, fill = Group)) +
+    # Use geom_area for the "Underwater" effect
+    geom_line(linewidth = 0.8) +
+    labs(title = "Underwater Plot: Peak-to-Trough Analysis",
+         subtitle = "Comparison of Drawdown Depth and Recovery Time by Size",
+         y = "Drawdown (%)", x = "") +
+    theme_fmx() +
+    scale_y_continuous(labels = scales::percent) +
+    scale_color_brewer(palette = "Dark2") +
+    scale_fill_brewer(palette = "Dark2") +
+    # Add a horizontal line at 0 (Peak)
+    geom_hline(yintercept = 0, color = "black", size = 0.5)
+
+print(g_underwater)
+
+
+
+
+
+
+
+
+
+
+# Calculate Average Drawdown per Sector and Size
+heatmap_data <- drawdown_stats %>%
+    group_by(Sector, Group) %>%
+    summarise(Avg_MDD = mean(Max_Drawdown), .groups = "drop")
+
+# Plot Heatmap
+g_heat <- ggplot(heatmap_data, aes(x = Group, y = Sector, fill = Avg_MDD)) +
+    geom_tile(color = "white") +
+    geom_text(aes(label = scales::percent(Avg_MDD, accuracy = 0.1)), color = "white") +
+    scale_fill_gradient(low = "steelblue", high = "firebrick", name = "Avg Max Drawdown") +
+    labs(title = "Risk Heatmap: Peak-to-Trough Movements",
+         subtitle = "Average Maximum Drawdown by Sector and Size (Higher % = Deeper Falls)",
+         x = "Size Category", y = "Sector") +
+    #theme_fmx() +
+    theme(panel.grid = element_blank()) # Clean look for heatmap
+
+print(g_heat)

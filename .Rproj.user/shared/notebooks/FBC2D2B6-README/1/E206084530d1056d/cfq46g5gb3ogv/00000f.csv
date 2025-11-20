@@ -1,0 +1,5 @@
+"0","# Dispersion (Annualised Standard Deviation of Active Manager Returns at time t)"
+"0","Market_Dispersion <- Active_Managers %>%"
+"0","    group_by(date) %>%"
+"0","    summarise(Dispersion = sd.annualized(Returns, scale = 12, na.rm = TRUE)) %>%"
+"0","    ungroup()"

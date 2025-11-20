@@ -1,0 +1,20 @@
+"0","Main_box_plot <- create_beta_boxplot(
+  am_data = AM_Beta, 
+  fund_data = ABC_Beta, 
+  am_beta_col = AM_Beta,      # The column name in the AM dataframe
+  fund_beta_col = ABC_Beta,   # The column name in the Fund dataframe
+  start_year = 2016
+)
+Main_box_plot <- create_beta_boxplot(
+  am_data = AM_Beta, 
+  fund_data = ABC_Beta, 
+  am_beta_col = AM_Beta,      # The column name in the AM dataframe
+  fund_beta_col = ABC_Beta,   # The column name in the Fund dataframe
+  start_year = 2016
+)
+# View the plot
+Main_box_plot
+"
+"2","Warning:"
+"2"," [38;5;254mRemoved 10 rows containing non-finite outside the scale range (`stat_boxplot()`).[39m
+"

@@ -1,0 +1,5 @@
+"0","Active_Managers <- read_rds(""data/Active_Managers.rds"")
+"
+"2","Error in read_rds(""data/Active_Managers.rds"") : 
+  could not find function ""read_rds""
+"

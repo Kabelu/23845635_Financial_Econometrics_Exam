@@ -1,0 +1,155 @@
+# Load necessary libraries
+library(tidyverse)
+library(lubridate)
+library(PerformanceAnalytics)
+library(tbl2xts)
+library(tidyquant)
+
+# -------------------------------------------------------------------------
+# 1. Data Loading & Preparation
+# -------------------------------------------------------------------------
+# Load the provided data files
+benchmark <- read_rds("data/Capped_SWIX.rds") # Benchmark
+peers <- read_rds("data/Active_Managers.rds") # Peer Universe
+fund <- read_rds("data/ABC_Fund.rds")         # ABC Fund
+
+# Ensure data is in a clean format (Date | Ticker | Return)
+# Assuming column names are standard. Adjust 'Returns' if named differently (e.g. 'TRI')
+# Converting all to numeric returns if necessary.
+
+# Merge ABC Fund and Benchmark for CAPM calculations
+abc_bench <- left_join(fund, benchmark, by = "date", suffix = c("_abc", "_bench"))
+
+# -------------------------------------------------------------------------
+# Slide 1: Rolling 3-Year Beta Comparison
+# Insight: Show if ABC Fund is a "closet indexer" or truly active compared to peers.
+# -------------------------------------------------------------------------
+
+# Calculate Rolling 36-month Beta for ABC Fund
+rolling_beta_abc <- abc_bench %>%
+    tq_mutate(select = Returns_abc,
+              mutate_fun = rollapply, 
+              width = 36,
+              FUN = CAPM.beta, 
+              Ra = "Returns_abc", 
+              Rb = "Returns_bench", 
+              col_rename = "Beta") %>%
+    filter(!is.na(Beta))
+
+# Calculate Rolling 36-month Beta for Peers
+# We loop through each peer or group_by fund name
+rolling_beta_peers <- peers %>%
+    left_join(benchmark, by = "date") %>%
+    group_by(Name.x) %>% # Assuming 'FundName' column exists
+    tq_mutate(select = Returns.x,
+              mutate_fun = rollapply, 
+              width = 36,
+              FUN = CAPM.beta, 
+              Ra = "Returns.x", 
+              Rb = "Returns.y", 
+              col_rename = "Beta") %>%
+    filter(!is.na(Beta)) %>%
+    ungroup()
+
+# Plotting: Boxplots overlayed on Scatterplot (Binned by Quarter for clarity)
+plot_1 <- ggplot() +
+    # Peer Universe Distribution (Boxplots binned by Quarter)
+    geom_boxplot(data = rolling_beta_peers, 
+                 aes(x = floor_date(date, "quarter"), y = Beta, group = floor_date(date, "quarter")), 
+                 fill = "gray90", outlier.shape = NA, alpha = 0.6) +
+    # ABC Fund Line
+    geom_line(data = rolling_beta_abc, aes(x = date, y = Beta, color = "ABC Fund"), size = 1.2) +
+    scale_color_manual(values = c("ABC Fund" = "darkblue")) +
+    labs(title = "Slide 1: Active Manager Beta Sensitivity (3-Year Rolling)",
+         subtitle = "ABC Fund vs. Peer Universe Range",
+         x = "Date", y = "CAPM Beta",
+         caption = "Boxplots represent the interquartile range of peer betas.") +
+    theme_minimal()
+
+print(plot_1)
+
+# -------------------------------------------------------------------------
+# Slide 2: Return Drivers (Correlation vs. Benchmark)
+# Insight: Demonstrate differentiation. Low correlation = unique return drivers.
+# -------------------------------------------------------------------------
+
+# Calculate Correlation of each fund to Benchmark
+peer_corrs <- peers %>%
+    left_join(benchmark, by = "date") %>%
+    group_by(FundName) %>%
+    summarise(Correlation = cor(returns, returns_bench)) %>%
+    mutate(Type = "Peer")
+
+abc_corr <- cor(abc_bench$returns_abc, abc_bench$returns_bench)
+
+# Combine for Plot
+corr_data <- bind_rows(peer_corrs, data.frame(FundName = "ABC Fund", Correlation = abc_corr, Type = "ABC Fund"))
+
+plot_2 <- ggplot(corr_data, aes(x = Type, y = Correlation, fill = Type)) +
+    geom_boxplot(alpha = 0.5) +
+    geom_jitter(width = 0.1, alpha = 0.6) +
+    geom_point(data = filter(corr_data, Type == "ABC Fund"), color = "red", size = 4) +
+    labs(title = "Slide 2: Differentiation from Benchmark",
+         subtitle = "Correlation of Returns vs. Capped SWIX",
+         y = "Correlation", x = "") +
+    theme_minimal()
+
+print(plot_2)
+
+# -------------------------------------------------------------------------
+# Slide 3: Relative Performance to Peers
+# Insight: Visualizing cumulative outperformance vs the average peer.
+# -------------------------------------------------------------------------
+
+# Calculate Average Peer Return per month
+peer_avg_ret <- peers %>%
+    group_by(date) %>%
+    summarise(Peer_Avg = mean(returns, na.rm = TRUE))
+
+# Calculate Cumulative Returns
+relative_perf <- left_join(fund, peer_avg_ret, by = "date") %>%
+    mutate(
+        Cum_ABC = cumprod(1 + returns_abc),
+        Cum_Peer = cumprod(1 + Peer_Avg),
+        Relative_Wealth = Cum_ABC / Cum_Peer - 1 # Relative strength
+    )
+
+plot_3 <- ggplot(relative_perf, aes(x = date, y = Relative_Wealth)) +
+    geom_area(fill = "steelblue", alpha = 0.3) +
+    geom_line(color = "steelblue") +
+    geom_hline(yintercept = 0, linetype = "dashed") +
+    labs(title = "Slide 3: ABC Fund Relative Performance Trend",
+         subtitle = "Cumulative Outperformance vs. Average Peer Manager",
+         y = "Relative Value Added (%)", x = "Date") +
+    theme_minimal()
+
+print(plot_3)
+
+# -------------------------------------------------------------------------
+# Slide 4: Market Dispersion vs. Performance
+# Insight: Proving the "Contrarian" claim.
+# -------------------------------------------------------------------------
+
+# Calculate Market Dispersion (Cross-Sectional SD of Peer Returns at time t)
+dispersion <- peers %>%
+    group_by(date) %>%
+    summarise(Market_Dispersion = sd(returns, na.rm = TRUE))
+
+# Calculate ABC Excess Return (Alpha) at time t
+abc_alpha <- abc_bench %>%
+    mutate(Alpha = returns_abc - returns_bench) %>%
+    select(date, Alpha)
+
+# Merge and Plot
+dispersion_analysis <- left_join(dispersion, abc_alpha, by = "date")
+
+plot_4 <- ggplot(dispersion_analysis, aes(x = Market_Dispersion, y = Alpha)) +
+    geom_point(alpha = 0.5, color = "grey50") +
+    geom_smooth(method = "lm", color = "darkgreen", se = FALSE) +
+    labs(title = "Slide 4: Performance in High Dispersion Environments",
+         subtitle = "Does ABC Fund capitalize when the market is fragmented?",
+         x = "Market Dispersion (Std Dev of Peer Returns)",
+         y = "ABC Fund Excess Return (Alpha)") +
+    theme_minimal()
+
+print(plot_4)

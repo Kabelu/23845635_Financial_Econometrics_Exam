@@ -1,0 +1,6 @@
+"0","# ABC Alpha (Excess return over Benchmark)"
+"0",""
+"0","ABC_Alpha <- ABC_Fund %>%"
+"0","    left_join(Benchmark, by = ""date"", suffix = c(""_fund"", ""_bench"")) %>%"
+"0","    mutate(Alpha = (1+(Returns_fund - Returns_bench))^12 - 1) %>%"
+"0","    select(date, Alpha)"

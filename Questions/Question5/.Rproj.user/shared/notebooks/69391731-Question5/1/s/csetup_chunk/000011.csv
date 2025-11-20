@@ -1,0 +1,5 @@
+"0","list.files('code/', full.names = T, recursive = T) %>% as.list() %>% walk(~source(.))
+"
+"2","Error in list.files(""code/"", full.names = T, recursive = T) %>% as.list() %>%  : 
+  could not find function ""%>%""
+"

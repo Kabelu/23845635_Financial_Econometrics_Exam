@@ -1,0 +1,137 @@
+rm(list = ls())
+graphics.off()
+cat('\f')
+
+# Load necessary libraries
+library(tidyverse)
+library(lubridate)
+library(PerformanceAnalytics)
+library(tbl2xts)
+library(fmxdat)
+
+# -------------------------------------------------------------------------
+# 1. Data Loading & Preparation
+# -------------------------------------------------------------------------
+
+# Load Data
+holdrets <- readRDS("data/Hold_Rets_Sectors.rds")
+
+
+# Clean data
+df_clean <- holdrets %>%
+    filter(!is.na(Return)) %>%
+    
+    mutate(Year = format(date, "%Y")) %>% filter(!is.na(Group))
+
+# -------------------------------------------------------------------------
+# Question 2.1: Are smaller stocks more volatile?
+# -------------------------------------------------------------------------
+
+# Calculate Annualized Volatility per Stock per Year
+vol_stats <- df_clean %>%
+    group_by(Tickers, Group, Year) %>%
+    summarise(Annual_Vol = sd(Return) * sqrt(252), .groups = "drop")
+
+# Visualization: Volatility Distribution by Size
+g_vol <- ggplot(vol_stats, aes(x = Group, y = Annual_Vol, fill = Group)) +
+    geom_boxplot(alpha = 0.7, outlier.colour = "red", outlier.size = 1) +
+    labs(title = "Volatility Distribution by Market Cap Size",
+         subtitle = "Are smaller stocks more volatile? (Annualized SD)",
+         x = "", y = "Annualized Volatility",
+         caption = "Red dots indicate outliers") +
+    theme_fmx() +
+    #scale_y_continuous(labels = scales::percent) +
+    scale_fill_brewer(palette = "Blues")
+
+g_vol
+
+# -------------------------------------------------------------------------
+# Question 2.2: Peak-to-Trough (Drawdown) Analysis
+# -------------------------------------------------------------------------
+
+# Function to calculate Max Drawdown manually or using PA
+# "Peak to Trough variations in a year" = Maximum Drawdown for that year
+
+drawdown_stats <- df_clean %>%
+    group_by(Tickers, Group, Sector, Year) %>%
+    summarise(Max_Drawdown = PerformanceAnalytics::maxDrawdown(Return), 
+              .groups = "drop")
+
+
+# Visualization: Drawdowns by Sector and Size over time
+g_draw <- ggplot(drawdown_stats, aes(x = Year, y = Max_Drawdown, fill = Group)) +
+    geom_boxplot(outlier.shape = NA) + # Hide outliers to keep chart clean
+    facet_wrap(~Sector, scales = "free_y") +
+    labs(title = "Peak-to-Trough Movements (Max Drawdown)",
+         subtitle = "Comparison across Sectors and Size Groups over the last decade",
+         y = "Maximum Drawdown (Depth of Fall)", x = "") +
+    theme_fmx() +
+    theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+    scale_y_continuous(labels = scales::percent) +
+    scale_fill_brewer(palette = "Set2")
+
+print(g_draw)
+
+
+
+# -------------------------------------------------------------------------
+# Question 2.3: Additional Insight (Risk-Adjusted Return)
+# -------------------------------------------------------------------------
+# Insight: High volatility is fine if Return are high. Do Small Caps compensate for the risk?
+# Let's look at the Sharpe Ratio proxy (Mean Return / Volatility)
+
+# 1. Calculate Risk and Return Metrics per Year
+risk_return_yearly <- df_clean %>%
+    group_by(Group, Year) %>%
+    summarise(
+        Ann_Return = mean(Return, na.rm = TRUE) * 252,
+        Ann_Vol = sd(Return, na.rm = TRUE) * sqrt(252),
+        .groups = "drop"
+    )
+
+g_scatter <- risk_return_yearly %>% 
+    ggplot(aes(x = Ann_Vol, y = Ann_Return, color = Group)) +
+    # Add points for each year
+    geom_point(size = 4, alpha = 0.8) + 
+    
+    
+    geom_text(aes(label = Year), color = "black", size = 3, vjust = -1.2, check_overlap = TRUE) +
+    
+    
+    labs(title = "Yearly Risk-Return Tradeoff by Size",
+         subtitle = "Scatter of Annualized Return vs Volatility",
+         x = "Annualized Volatility (Risk)", 
+         y = "Annualized Return") +
+    theme_fmx() +
+    scale_x_continuous(labels = scales::percent) +
+    scale_y_continuous(labels = scales::percent) +
+    
+    # Add quadrants or reference lines for visual aid
+    geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
+    geom_vline(xintercept = mean(risk_return_yearly$Ann_Vol), linetype = "dashed", color = "gray50")
+
+print(g_scatter)
+
+
+
+
+# Calculate Skewness, and Kurtosis
+tail_risk_stats <- df_clean %>%
+    group_by(Group) %>%
+    summarise(
+        Skewness = skewness(Return),
+        Kurtosis = kurtosis(Return),
+        .groups = "drop"
+    ) %>%
+    pivot_longer(cols = -Group, names_to = "Metric", values_to = "Value")
+
+# Visualization
+g_tails <- ggplot(tail_risk_stats, aes(x = Group, y = Value, fill = Group)) +
+    geom_bar(stat = "identity", color = "black", alpha = 0.8) +
+    facet_wrap(~Metric, scales = "free_y") +
+    labs(title = "The Shape of Risk: Higher Moments & Pain",
+         subtitle = "Comparing Skewness (Crash Risk), Kurtosis (Fat Tails), and Pain Index",
+         y = "Value", x = "") +
+    theme_fmx() 
+
+print(g_tails)

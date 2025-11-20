@@ -1,0 +1,231 @@
+---
+title: "Question 1 - Portfolio Return Comparison"
+author: "Kabelu Kamaki"
+date: "`r Sys.Date()`"
+
+bibliography: Tex/ref.bib       # Do not edit: Keep this naming convention and location.
+output:
+  pagedown::html_paged:
+    # template: wp_paged.html
+    # css: ['wp.css', 'wp-fonts.css', 'wp-page.css']
+    css: ["Template/default-fonts-Texevier.css", "Template/default-page-Texevier.css", "Template/default-Texevier.css"]
+    csl: Template/harvard-stellenbosch-university.csl # referencing format used.
+    template: ["Template/paged-Texevier.html"]
+
+    toc: true
+    # change to true for a self-contained document, but it'll be a litte slower for Pandoc to render
+    self_contained: TRUE
+abstract: |
+    This is an abstract. Much can be written here. Uncomment this line to go without an abstract.
+    Abstracts have no spaces, but can have bullets.
+
+    Bullets can be created as follows
+
+    + You can add bullets, but do not add colons please.
+
+    + Line breaks are also not permitted.
+
+---
+
+
+<!-- First: Set your default preferences for chunk options: -->
+
+<!-- If you want a chunk's code to be printed, set echo = TRUE. message = FALSE stops R printing ugly package loading details in your final paper too. I also suggest setting warning = FALSE and checking for warnings in R, else you might find ugly warnings in your paper. -->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 5, fig.pos="H", fig.pos = 'H')
+rm(list = ls())
+if(!require("tidyverse")) install.packages("tidyverse")
+library(tidyverse)
+
+# Load packages
+pacman::p_load(pacman)
+p_load("PerformanceAnalytics", "RcppRoll", "tbl2xts",
+       "fmxdat", "tidyverse", "TTR")
+
+list.files('code/', full.names = T, recursive = T) %>% as.list() %>% walk(~source(.))
+
+
+# Load data
+
+Benchmark <- read_rds("data/Capped_SWIX.rds")
+Active_Managers <- read_rds("data/Active_Managers.rds")
+ABC_Fund <- read_rds("data/ABC_Fund.rds")
+```
+
+# Question 1
+
+This question looks at portfolio return comparisons between a main fund (ABC_Fund),
+against various active fund manages all relative to a benchmark fund
+
+
+## Rolling Beta comparisons
+
+In this section, the rolling 3 year beta for active managers is obtained and compared
+against the rolling 3 year beta for the ABC fund
+
+### ROlling returns
+
+This function inputs a tidy format data frame, the name of the output column for
+rolling returns, and whether the data frame has mulitple funds, in which case, 
+`include_name = TRUE`
+
+
+```{r 3-year Rolling returns}
+# Getting the 3-year Rolling returns for all the funds
+
+## Benchmark fund
+# 1. Benchmark (Removes 'Name' in select)
+Benchmark_roll <- calculate_rolling_3yr(Benchmark, bench_roll, include_name = FALSE)
+
+# 2. Active Funds (Keeps 'Name' in select)
+Active_Managers_roll <- calculate_rolling_3yr(Active_Managers, active_roll, include_name = TRUE)
+
+# 3. ABC Fund (Removes 'Name' in select)
+ABC_Fund_roll <- calculate_rolling_3yr(ABC_Fund, ABC_roll, include_name = FALSE)
+
+```
+
+
+## Beta calculation
+
+Beta is then calculated for each date in the data frames, in this case yearly
+
+```{r Calculating Beta}
+
+AM_Beta <- Active_Managers_roll %>%
+    left_join(Benchmark_roll, by = c("date", "Y")) %>%
+    group_by(Y, Name) %>%
+    summarise(AM_Beta = coef(lm(active_roll ~ bench_roll))[2])
+
+ABC_Beta <- ABC_Fund_roll %>%
+    left_join(Benchmark_roll, by = c("date", "Y")) %>%
+    group_by(Y) %>%
+    summarise(ABC_Beta = coef(lm(ABC_roll ~ bench_roll))[2])
+
+```
+
+### Boxplot
+
+This function inputs the active manager Beta and ABC fund Beta data to create a boxplot,
+The start year is also specified with the default start year being 2016.
+
+```{r Boxplot}
+Main_box_plot <- create_beta_boxplot(
+  am_data = AM_Beta, 
+  fund_data = ABC_Beta, 
+  am_beta_col = AM_Beta,      # The column name in the AM dataframe
+  fund_beta_col = ABC_Beta,   # The column name in the Fund dataframe
+  start_year = 2016
+)
+
+# View the plot
+Main_box_plot
+
+```
+
+
+# Relative performance overtime
+
+This function calculates the average daily return of your active managers, merges
+it with the ABC Fund and Benchmark datasets, and generates a line chart comparing
+their rolling returns using your custom color schemes and themes. To run it, simply
+provide the three pre-calculated dataframes and specify which column contains the 
+active manager returns to be averaged.
+
+```{r 3-Year rolling return plot}
+Main_Roll_plot <- create_rolling_comparison_plot(
+  active_mgr_data = Active_Managers_roll,
+  fund_data = ABC_Fund_roll,
+  benchmark_data = Benchmark_roll,
+  active_col = active_roll
+)
+
+# View the plot
+Main_Roll_plot
+```
+
+# Rolling Correlation to benchmark
+
+This function consolidates your return data, calculates the rolling correlation 
+of both the specific fund and the average active manager against the benchmark 
+over a defined window (default 36 months), and outputs a tidy dataset ready for visualization.
+
+```{r Obtaining rolling correlations}
+
+df_merged <- calculate_rolling_correlations(
+  active_data = Active_Managers, 
+  fund_data = ABC_Fund, 
+  benchmark_data = Benchmark,
+  fund_name_str = "ABC_Fund",
+  window = 36
+)
+```
+
+Then plotted on a lineline chart visualizing the rolling correlations of the ABC
+and active funds against a benchmark, including a dashed reference line at a specific threshold 
+(default 0.9) to visually indicate "closet indexing" risks.
+
+```{r Rolling correlation plot}
+
+# Plotting Differentiation
+Diff_Plot <- df_merged %>% 
+    
+    ggplot(aes(x = date, y = Roll_Corr_value, colour = Roll_Corr)) +
+    
+    geom_line(size = 1) +
+    
+    labs(title = "ABC Fund Differentiation",
+         subtitle = "Rolling 36-Month Correlation to Benchmark",
+         y = "Correlation", x = "") +
+    theme_fmx() +
+    # Add a reference line (High correlation > 0.9 implies closet indexing)
+    geom_hline(yintercept = 0.9, linetype = "dashed", color = "red") +
+    annotate("text", x = min(df_merged$date), y = 0.92, label = "Closet Indexing Threshold", hjust=0)
+
+Diff_Plot
+
+```
+
+# Market Dispersion and performance
+
+```{r Market dispersion using Active Managers}
+# Dispersion (Annualised Standard Deviation of Active Manager Returns at time t)
+Market_Dispersion <- Active_Managers %>%
+    group_by(date) %>%
+    summarise(Dispersion = sd.annualized(Returns, scale = 12, na.rm = TRUE)) %>%
+    ungroup()
+```
+
+```{r ABC Alpha}
+# ABC Alpha (Excess return over Benchmark)
+
+ABC_Alpha <- ABC_Fund %>%
+    left_join(Benchmark, by = "date", suffix = c("_fund", "_bench")) %>%
+    mutate(Alpha = (1+(Returns_fund - Returns_bench))^12 - 1) %>%
+    select(date, Alpha)
+```
+
+```{r Dispersion and performance plot}
+
+Dispersion_Data <- 
+left_join(Market_Dispersion, ABC_Alpha, by = "date")
+
+Dispersion_Plot <- left_join(Market_Dispersion, ABC_Alpha, by = "date") %>% 
+    
+    ggplot(aes(x = Dispersion, y = Alpha)) +
+    
+    geom_point(alpha = 0.6, color = "steelblue") +
+    
+    geom_smooth(method = "loess", color = "darkorange", se = FALSE) +
+    
+    labs(title = "Does ABC Fund outperform during high dispersion?",
+         subtitle = "Regression of ABC Alpha against Peer Dispersion",
+         x = "Market Dispersion (Cross-Sectional SD)",
+         y = "ABC Fund Alpha (Excess Return)") +
+    
+    theme_fmx()
+
+Dispersion_Plot
+```
+

@@ -1,0 +1,55 @@
+---
+title: "Question 4 - Volatility and GARCH estimates"
+author: "Kabelu Kamaki"
+date: "`r Sys.Date()`"
+
+bibliography: Tex/ref.bib       # Do not edit: Keep this naming convention and location.
+output:
+  pagedown::html_paged:
+    # template: wp_paged.html
+    # css: ['wp.css', 'wp-fonts.css', 'wp-page.css']
+    css: ["Template/default-fonts-Texevier.css", "Template/default-page-Texevier.css", "Template/default-Texevier.css"]
+    csl: Template/harvard-stellenbosch-university.csl # referencing format used.
+    template: ["Template/paged-Texevier.html"]
+
+    toc: true
+    # change to true for a self-contained document, but it'll be a litte slower for Pandoc to render
+    self_contained: TRUE
+abstract: |
+    This is an abstract. Much can be written here. Uncomment this line to go without an abstract.
+    Abstracts have no spaces, but can have bullets.
+
+    Bullets can be created as follows
+
+    + You can add bullets, but do not add colons please.
+
+    + Line breaks are also not permitted.
+
+---
+
+
+<!-- First: Set your default preferences for chunk options: -->
+
+<!-- If you want a chunk's code to be printed, set echo = TRUE. message = FALSE stops R printing ugly package loading details in your final paper too. I also suggest setting warning = FALSE and checking for warnings in R, else you might find ugly warnings in your paper. -->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 5, fig.pos="H", fig.pos = 'H')
+rm(list = ls())
+if(!require("tidyverse")) install.packages("tidyverse")
+library(tidyverse)
+
+# Load packages
+pacman::p_load(pacman)
+p_load("tidyverse", "lubridate", "PerformanceAnalytics", 
+       "tbl2xts", "fmxdat")
+
+
+# Load Data
+
+cncy <- read_rds("data/currencies.rds")
+Carry <- read_rds("data/cncy_Carry.rds")
+Value <- read_rds("data/cncy_value.rds")
+IV <- read_rds("data/cncyIV.rds")
+bbdxy <- read_rds("data/bbdxy.rds")
+
+```

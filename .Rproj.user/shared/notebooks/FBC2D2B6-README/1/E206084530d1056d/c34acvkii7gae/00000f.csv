@@ -1,0 +1,8 @@
+"0",""
+"0","df_merged <- calculate_rolling_correlations("
+"0","  active_data = Active_Managers, "
+"0","  fund_data = ABC_Fund, "
+"0","  benchmark_data = Benchmark,"
+"0","  fund_name_str = ""ABC_Fund"","
+"0","  window = 36"
+"0",")"

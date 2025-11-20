@@ -1,0 +1,46 @@
+# Creating Question solution folders
+
+
+Texevier::create_template(directory = glue::glue(getwd()), template_name = "Question_1",  open_project = F)
+
+Texevier::create_template(directory = glue::glue(getwd()), template_name = "Question_2", open_project = F)
+
+Texevier::create_template(directory = glue::glue(getwd()), template_name = "Question_3", open_project = F)
+
+Texevier::create_template(directory = glue::glue(getwd()), template_name = "Question_4", open_project = F)
+
+Texevier::create_template(directory = glue::glue(getwd()), template_name = "Question_5", open_project = F)
+
+
+
+Texevier::create_template_html(directory = "Questions",
+                               template_name = "Question1",
+                               open_project = F)
+
+Texevier::create_template_html(directory = "Questions",
+                               template_name = "Question2",
+                               open_project = F)
+
+Texevier::create_template_html(directory = "Questions",
+                               template_name = "Question3",
+                               open_project = F)
+
+Texevier::create_template_html(directory = "Questions",
+                               template_name = "Question4",
+                               open_project = F)
+
+Texevier::create_template_html(directory = "Questions",
+                               template_name = "Question5",
+                               open_project = F)
+
+# Copy data to the various question folders
+
+fs::dir_copy("data", "Questions/Question1/data", overwrite = T)
+
+fs::dir_copy("data", "Questions/Question2/data", overwrite = T)
+
+fs::dir_copy("data", "Questions/Question3/data", overwrite = T)
+
+fs::dir_copy("data", "Questions/Question4/data", overwrite = T)
+
+fs::dir_copy("data", "Questions/Question5/data", overwrite = T)
